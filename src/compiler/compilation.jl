@@ -130,7 +130,126 @@ function GPUCompiler.finish_module!(@nospecialize(job::OpenCLCompilerJob),
             push!(entry.function_attributes, StringAttribute("julia.opencl.rng", ""))
         end
     end
+
+    relocate_constant_globals!(mod)
     return entry
+end
+
+# Mesa (rusticl) rejects SPIR-V initializers on CrossWorkgroup variables ("Initializer for
+# CrossWorkgroup variable not yet supported in Mesa"), but accepts them on UniformConstant ones,
+# i.e. OpenCL's constant memory. Constant globals end up in CrossWorkgroup, the module's default
+# global address space, so `relocate_constant_globals!` moves the ones that are only read to
+# UniformConstant: the strings GPUCompiler hands to the exception runtime (`report_exception`
+# & co), which the runtime takes from UniformConstant, and constant data Julia emits, e.g. the
+# padding bytes of aggregates that get copied from a `_j_const` global.
+GPUCompiler.runtime_cstring_type(::OpenCLCompilerJob) = LLVMPtr{Cchar, AS.UniformConstant}
+
+function GPUCompiler.finish_ir!(@nospecialize(job::OpenCLCompilerJob), mod::LLVM.Module,
+                                entry::LLVM.Function)
+    entry = invoke(GPUCompiler.finish_ir!,
+                   Tuple{CompilerJob{SPIRVCompilerTarget}, LLVM.Module, LLVM.Function},
+                   job, mod, entry)
+
+    # (again, for constant data whose other uses the optimizer removed)
+    relocate_constant_globals!(mod)
+    return entry
+end
+
+# is the memory `val` points to only read, through loads and memory copies, or handed to the
+# runtime as a UniformConstant pointer?
+function only_read(val::LLVM.Value)
+    for use in val.uses
+        user = use.user
+        if (user isa ConstantExpr || user isa Instruction) &&
+           user.opcode == LLVM.API.LLVMAddrSpaceCast
+            user.value_type.addrspace == AS.UniformConstant || return false
+        elseif (user isa ConstantExpr || user isa Instruction) &&
+               user.opcode == LLVM.API.LLVMGetElementPtr
+            # (as the base pointer, not an index)
+            use.operand_index == 1 && only_read(user) || return false
+        elseif user isa LLVM.LoadInst
+            continue
+        elseif user isa LLVM.CallInst && is_memory_copy(user)
+            # (as the source only)
+            use.argument_index == 2 || return false
+        else
+            return false
+        end
+    end
+    return true
+end
+
+function is_memory_copy(call::LLVM.CallInst)
+    f = call.called_function
+    f isa LLVM.Function && isintrinsic(f) || return false
+    name = Intrinsic(f).name
+    return name in ("llvm.memcpy", "llvm.memcpy.inline", "llvm.memmove")
+end
+
+function relocate_constant_globals!(mod::LLVM.Module)
+    for gv in collect(mod.globals)
+        gv.value_type.addrspace == AS.CrossWorkgroup || continue
+        gv.constant || continue
+        init = gv.initializer
+        init === nothing && continue
+        !isempty(gv.uses) && only_read(gv) || continue
+
+        new_gv = GlobalVariable(mod, gv.global_value_type, "", AS.UniformConstant)
+        new_gv.initializer = init
+        new_gv.linkage = gv.linkage
+        new_gv.constant = true
+        new_gv.unnamed_addr = gv.unnamed_addr
+        new_gv.alignment = gv.alignment
+
+        # rebuild the reads on the new global, which needs instructions in place of the
+        # constant expressions (the address-space casts excepted, which become the new global)
+        convert_users_to_instructions!([gv])
+        @dispose builder=IRBuilder() begin
+            retarget_reads!(builder, mod, gv, new_gv)
+        end
+        remove_dead_constant_users!(gv)
+
+        gv_name = gv.name
+        erase!(gv)
+        new_gv.name = gv_name
+    end
+    return
+end
+
+# replace `old` by `new`, a pointer to the same memory in another address space, in the reads
+# `only_read` accepts
+function retarget_reads!(builder::IRBuilder, mod::LLVM.Module, old::LLVM.Value,
+                         new::LLVM.Value)
+    for use in collect(old.uses)
+        user = use.user
+        if user.opcode == LLVM.API.LLVMAddrSpaceCast
+            replace_uses!(user, new)
+            user isa Instruction && erase!(user)
+        elseif user isa LLVM.LoadInst
+            user.operands[1] = new
+        elseif user isa LLVM.GetElementPtrInst
+            position!(builder, LLVM.before(user))
+            indices = collect(user.operands)[2:end]
+            gep = user.inbounds ?
+                inbounds_gep!(builder, user.source_element_type, new, indices) :
+                gep!(builder, user.source_element_type, new, indices)
+            retarget_reads!(builder, mod, user, gep)
+            erase!(user)
+        elseif user isa LLVM.CallInst
+            # memory copies are overloaded on the pointer types, so call the right one
+            args = collect(user.arguments)
+            args[2] = new
+            ft = LLVM.FunctionType(LLVM.return_type(user.called_type),
+                                   LLVMType[arg.value_type for arg in args])
+            f = LLVM.Function(mod, Intrinsic(user.called_function), ft)
+            position!(builder, LLVM.before(user))
+            call!(builder, ft, f, args)
+            erase!(user)
+        else
+            error("Unexpected use of a relocated constant global: $user")
+        end
+    end
+    return
 end
 
 function GPUCompiler.finish_linked_module!(@nospecialize(job::OpenCLCompilerJob), mod::LLVM.Module)
