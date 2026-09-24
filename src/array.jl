@@ -464,6 +464,11 @@ for (srcty, dstty) in [(:Array, :CLArray), (:CLArray, :Array), (:CLArray, :CLArr
                 # the copy has to be submitted before the arrays can be freed, which for
                 # arrays wrapping host memory also releases that memory
                 GC.@preserve dst src with_managed_locks(managed) do
+                    # rusticl can service a blocking transfer before the results of
+                    # earlier kernels on the same in-order queue are visible, returning
+                    # stale data. A blocking copy waits for those kernels anyway, so
+                    # finishing the queue up front costs little and sidesteps that.
+                    blocking && cl.finish(cl.queue())
                     for (n, tags) in ((nbytes, false), (ntags, true))
                         n == 0 && continue
                         if memtype(device_array) == cl.SharedVirtualMemory
