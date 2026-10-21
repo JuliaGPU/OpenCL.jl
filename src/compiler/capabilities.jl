@@ -57,6 +57,31 @@ end
 # the `has_feature` bits apply to both address spaces, so require both bits
 has_fp_atomics(dev::cl.Device, query, caps) = fp_atomic_capabilities(dev, query) & caps == caps
 
+# Whether atomics and fences can synchronize with other devices and the host, i.e. use the
+# all-devices scope (SPIR-V's CrossDevice), which is what LLVM's default system scope means.
+# OpenCL 3.0 reports this per device: e.g. Mesa's rusticl doesn't support it, and fails to
+# build kernels that use it. Before 3.0, the scope came with fine-grained SVM atomics.
+function has_all_devices_atomic_scope(dev::cl.Device)
+    function capabilities(query)
+        caps = Ref{cl.cl_device_atomic_capabilities}(0)
+        cl.clGetDeviceInfo(dev, query, sizeof(caps), caps, C_NULL)
+        return caps[]
+    end
+    scope = cl.CL_DEVICE_ATOMIC_SCOPE_ALL_DEVICES
+    try
+        return capabilities(cl.CL_DEVICE_ATOMIC_MEMORY_CAPABILITIES) & scope != 0 &&
+               capabilities(cl.CL_DEVICE_ATOMIC_FENCE_CAPABILITIES) & scope != 0
+    catch
+    end
+    try
+        caps = Ref{cl.cl_device_svm_capabilities}(0)
+        cl.clGetDeviceInfo(dev, cl.CL_DEVICE_SVM_CAPABILITIES, sizeof(caps), caps, C_NULL)
+        return caps[] & cl.CL_DEVICE_SVM_ATOMICS != 0
+    catch
+        return false
+    end
+end
+
 # OpenCL 3.0: CL_DEVICE_OPENCL_C_ALL_VERSIONS lists every OpenCL C version the device accepts as
 # an array of cl_name_version {cl_version (4 bytes); char name[64]}. This is the query to trust:
 # the legacy CL_DEVICE_OPENCL_C_VERSION string reports "1.2" on both NVIDIA and pocl even though
@@ -136,6 +161,9 @@ const FEATURES = Feature[
             dev -> has_fp_atomics(dev, cl.CL_DEVICE_DOUBLE_FP_ATOMIC_CAPABILITIES_EXT,
                                   cl.CL_DEVICE_GLOBAL_FP_ATOMIC_MIN_MAX_EXT |
                                   cl.CL_DEVICE_LOCAL_FP_ATOMIC_MIN_MAX_EXT)),
+    # Without it, the compiler narrows atomics and fences in the system scope to the device
+    # scope (see `narrow_system_syncscopes!`).
+    Feature(:all_devices_atomic_scope, has_all_devices_atomic_scope),
 ]
 
 const FeatureSet = UInt64

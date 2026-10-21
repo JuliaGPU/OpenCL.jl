@@ -260,6 +260,29 @@ function GPUCompiler.finish_linked_module!(@nospecialize(job::OpenCLCompilerJob)
         )
         GPUCompiler.add_input_arguments!(job, mod, f, kernel_intrinsics)
     end
+
+    # (before GPUCompiler lowers the synchronization scopes, also covering the runtime)
+    if !feature_supported(job.config.params.features, :all_devices_atomic_scope)
+        narrow_system_syncscopes!(mod)
+    end
+    return
+end
+
+# LLVM's default synchronization scope, the system one, becomes SPIR-V's CrossDevice scope,
+# which devices without the all-devices atomic scope don't support (e.g., Mesa's rusticl fails
+# to build kernels that use it). Atomics and fences that use it, like the ones UnsafeAtomics
+# emits by default, can't synchronize with anything beyond the device there anyway, so narrow
+# them to the device scope, keeping the memory the scope names (see GPUCompiler's
+# `split_syncscope`).
+function narrow_system_syncscopes!(mod::LLVM.Module)
+    for f in mod.functions, bb in f.blocks, inst in bb.instructions
+        inst isa LLVM.AtomicInst && LLVM.isatomic(inst) || continue
+        name = inst.syncscope.name
+        i = findfirst("-mem-", name)
+        scope, memory = i === nothing ? (name, "") : (name[1:first(i)-1], name[first(i):end])
+        scope in ("system", "") || continue
+        inst.syncscope = "device" * memory
+    end
     return
 end
 
