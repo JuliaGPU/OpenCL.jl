@@ -6,3 +6,4 @@ OpenCL_Headers_jll = "a7aa756b-2b7f-562a-9e9d-e94076c5c8ee"
 [compat]
 Clang = "0.19"
 JuliaFormatter = "2"
+OpenCL_Headers_jll = "2026.5"
