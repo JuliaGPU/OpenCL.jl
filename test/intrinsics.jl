@@ -249,6 +249,8 @@ builtin_attributes_kernel(a) = (@inbounds a[get_global_id(1)] = get_group_id(1);
     @test attrs !== nothing
     group = match(Regex("attributes #$(attrs[1]) = \\{([^}]*)\\}"), ir)[1]
     @test issubset(["nofree", "nosync", "nounwind", "speculatable", "willreturn"], split(group))
+    # Enzyme's type analysis needs to know the result is an integer
+    @test occursin(r"declare \"enzyme_type\"=\"\{\[-1\]:Integer\}\" i64 @_Z26__spirv_BuiltInWorkgroupIdi", ir)
 end
 
 # truncating the 3-D builtins used to produce loads of vector types SPIR-V doesn't have
