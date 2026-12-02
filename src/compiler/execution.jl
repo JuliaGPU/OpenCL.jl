@@ -85,8 +85,8 @@ macro opencl(ex...)
             $f_var = $f
             GC.@preserve $(vars...) $f_var begin
                 $kernel_f = $kernel_convert($f_var)
-                $kernel_args = map($kernel_convert, ($(var_exprs...),))
-                $kernel_tt = Tuple{map(Core.Typeof, $kernel_args)...}
+                $kernel_args = $convert_arguments(($(var_exprs...),))
+                $kernel_tt = $argument_types($kernel_args)
                 $kernel = $clfunction($kernel_f, $kernel_tt;
                                       source=$f_var, $(compiler_kwargs...))
                 if $launch
@@ -179,6 +179,13 @@ register methods for the the `OpenCL.KernelAdaptor` type.
 kernel_convert(arg, indirect_memory::Vector{cl.AbstractMemory} = cl.AbstractMemory[],
                managed::Vector{Managed} = Managed[]) =
     adapt(KernelAdaptor(indirect_memory, managed), arg)
+
+# `map(kernel_convert, args)` and `Tuple{map(Core.Typeof, args)...}`, unrolled: `map` over a
+# tuple of 32 or more elements isn't inferred, so `@opencl` would dispatch at run time
+@inline @generated convert_arguments(args::Tuple) =
+    :(($((:(kernel_convert(args[$i])) for i in 1:fieldcount(args))...),))
+@inline @generated argument_types(args::Tuple) =
+    :(Tuple{$((:(Core.Typeof(args[$i])) for i in 1:fieldcount(args))...)})
 
 ## abstract kernel functionality
 
