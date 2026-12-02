@@ -33,9 +33,13 @@ function svm_alloc(bytesize::Integer;
         flags |= CL_MEM_SVM_FINE_GRAIN_BUFFER
     end
 
+    # `clSVMAlloc` reports failure only by returning NULL, which `check` doesn't see, so
+    # collect garbage and retry here like it does for allocations that return an error code
     ctx = context()
-    ptr = clSVMAlloc(ctx, flags, bytesize, alignment)
-    @assert ptr != C_NULL
+    ptr = retry_reclaim(isequal(CL_NULL)) do
+        clSVMAlloc(ctx, flags, bytesize, alignment)
+    end
+    ptr == CL_NULL && throw(CLError(CL_MEM_OBJECT_ALLOCATION_FAILURE))
 
     # SVM allocations are not objects attached to their context, so implementations need
     # not keep the context alive for them. since finalizers run in no particular order,
