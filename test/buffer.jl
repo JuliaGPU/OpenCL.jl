@@ -81,6 +81,9 @@ if cl.SVMBackend() in cl.supported_memory_backends(cl.device())
         @test sizeof(buf) == sizeof(Int)
     end
 
+    # clSVMAlloc returns NULL when it fails, which must not become a buffer at address 0
+    @test_throws cl.CLError(cl.CL_MEM_OBJECT_ALLOCATION_FAILURE) cl.svm_alloc(typemax(Int) ÷ 2)
+
     # memory copy
     let buf = cl.svm_alloc(sizeof(Int))
         ptr = pointer(buf)
