@@ -253,16 +253,19 @@ for T in (Float16, Float32)
     end
 end
 
-# `@fastmath` uses the native functions, like CUDA.jl's fast intrinsics. Without these, the
-# fast variants fall back to the correctly rounded builtins.
+# `@fastmath` using the native functions, like CUDA.jl's fast intrinsics. A separate table, so
+# back ends whose toolchain can't lower native_* (e.g. spirv2clc) can leave it out of the stack.
+# Plain (not consistent) overlays: native results differ from what Base's fast variants compute.
+Base.Experimental.@MethodTable(fastmath_overrides)
+
 for T in (Float16, Float32)
     for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :sin, :tan)
-        @eval @device_override Base.FastMath.$(Symbol(f, :_fast))(x::$T) = $(Symbol(:native_, f))(x)
+        @eval Base.Experimental.@overlay fastmath_overrides Base.FastMath.$(Symbol(f, :_fast))(x::$T) = $(Symbol(:native_, f))(x)
     end
     @eval begin
-        @device_override Base.FastMath.sincos_fast(x::$T) = (native_sin(x), native_cos(x))
-        @device_override Base.FastMath.div_fast(x::$T, y::$T) = native_divide(x, y)
-        @device_override Base.FastMath.inv_fast(x::$T) = native_recip(x)
+        Base.Experimental.@overlay fastmath_overrides Base.FastMath.sincos_fast(x::$T) = (native_sin(x), native_cos(x))
+        Base.Experimental.@overlay fastmath_overrides Base.FastMath.div_fast(x::$T, y::$T) = native_divide(x, y)
+        Base.Experimental.@overlay fastmath_overrides Base.FastMath.inv_fast(x::$T) = native_recip(x)
     end
 end
 

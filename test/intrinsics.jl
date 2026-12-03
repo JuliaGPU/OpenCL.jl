@@ -206,36 +206,56 @@ end
 end
 
 fastmath_kernel(a, b) = (@inbounds a[1] = @fastmath exp2(b[1]) / log2(b[2]); return)
-# spirv2clc doesn't implement the native_* extended instructions
-if OpenCL.resolve_program_backend(cl.device(), OpenCL.program_backend()) !== :spirv
-    @test_skip "native math through spirv2clc"
-else
-    # native precision is implementation-defined: only check that the result is close
-    @testset "native - $T" for T in filter(T -> T in (Float16, Float32), float_types)
-        x = T(0.5) + rand(T)
-        y = T(0.5) + rand(T)
-        rtol = T == Float16 ? 1.0e-2 : 1.0e-3
-        @testset "$f" for (f, ref) in [
-                OpenCL.native_cos => cos, OpenCL.native_sin => sin, OpenCL.native_tan => tan,
-                OpenCL.native_exp => exp, OpenCL.native_exp2 => exp2, OpenCL.native_exp10 => exp10,
-                OpenCL.native_log => log, OpenCL.native_log2 => log2, OpenCL.native_log10 => log10,
-                OpenCL.native_recip => inv, OpenCL.native_rsqrt => x -> 1 / sqrt(x),
-                OpenCL.native_sqrt => sqrt,
-            ]
-            @test call_on_device(f, x) ≈ ref(x) rtol = rtol
-        end
-        @test call_on_device(OpenCL.native_divide, x, y) ≈ x / y rtol = rtol
-        @test call_on_device(OpenCL.native_powr, x, y) ≈ x^y rtol = rtol
-    end
+fastmath_sincos_kernel(a, b) = (@inbounds (s, c) = @fastmath sincos(b[1]); @inbounds a[1] = @fastmath inv(s + c); return)
 
-    @testset "@fastmath uses native functions" begin
-        a = CLArray(zeros(Float32, 1))
-        b = CLArray(Float32[0.5, 3])
-        ir = sprint(io -> @device_code_llvm io=io @opencl fastmath_kernel(a, b))
-        @test occursin("native_exp2", ir)
-        @test occursin("native_log2", ir)
-        @test occursin("native_divide", ir)
-        @test Array(a)[1] ≈ exp2(0.5f0) / log2(3.0f0) rtol = 1.0f-3
+# spirv2clc doesn't implement the native_* extended instructions (`@fastmath` avoids them there)
+source_backend = OpenCL.resolve_program_backend(cl.device(), OpenCL.program_backend()) === :opencl
+source_backend && @test_skip "native math through spirv2clc"
+
+# native precision is implementation-defined: only check that the result is close
+source_backend || @testset "native - $T" for T in filter(T -> T in (Float16, Float32), float_types)
+    x = T(0.5) + rand(T)
+    y = T(0.5) + rand(T)
+    rtol = T == Float16 ? 1.0e-2 : 1.0e-3
+    @testset "$f" for (f, ref) in [
+            OpenCL.native_cos => cos, OpenCL.native_sin => sin, OpenCL.native_tan => tan,
+            OpenCL.native_exp => exp, OpenCL.native_exp2 => exp2, OpenCL.native_exp10 => exp10,
+            OpenCL.native_log => log, OpenCL.native_log2 => log2, OpenCL.native_log10 => log10,
+            OpenCL.native_recip => inv, OpenCL.native_rsqrt => x -> 1 / sqrt(x),
+            OpenCL.native_sqrt => sqrt,
+        ]
+        # keep log away from its root, where a relative tolerance is meaningless
+        xi = ref in (log, log2, log10) ? x + one(T) : x
+        @test call_on_device(f, xi) ≈ ref(xi) rtol = rtol
+    end
+    @test call_on_device(OpenCL.native_divide, x, y) ≈ x / y rtol = rtol
+    @test call_on_device(OpenCL.native_powr, x, y) ≈ x^y rtol = rtol
+end
+
+@testset "@fastmath uses native functions" begin
+    native(f, ir) = occursin("native_$f", ir) == !source_backend
+
+    a = CLArray(zeros(Float32, 1))
+    b = CLArray(Float32[0.5, 3])
+    ir = sprint(io -> @device_code_llvm io=io @opencl fastmath_kernel(a, b))
+    @test native("exp2", ir)
+    @test native("log2", ir)
+    @test native("divide", ir)
+    @test Array(a)[1] ≈ exp2(0.5f0) / log2(3.0f0) rtol = 1.0f-3
+
+    ir = sprint(io -> @device_code_llvm io=io @opencl fastmath_sincos_kernel(a, b))
+    @test native("sin", ir)
+    @test native("cos", ir)
+    @test native("recip", ir)
+    @test Array(a)[1] ≈ inv(sin(0.5f0) + cos(0.5f0)) rtol = 1.0f-3
+
+    if Float16 in float_types
+        a16 = CLArray(zeros(Float16, 1))
+        b16 = CLArray(Float16[0.5, 3])
+        ir = sprint(io -> @device_code_llvm io=io @opencl fastmath_sincos_kernel(a16, b16))
+        @test native("sin", ir)
+        @test native("recip", ir)
+        @test Array(a16)[1] ≈ inv(sin(Float16(0.5)) + cos(Float16(0.5))) rtol = 1.0e-2
     end
 end
 
@@ -250,7 +270,8 @@ end
             OpenCL.half_recip => inv, OpenCL.half_rsqrt => x -> 1 / sqrt(x),
             OpenCL.half_sqrt => sqrt,
         ]
-        @test call_on_device(f, x) ≈ ref(x) rtol = 2.0f-3
+        xi = f in (OpenCL.half_log, OpenCL.half_log2, OpenCL.half_log10) ? x + 1.0f0 : x
+        @test call_on_device(f, xi) ≈ ref(xi) rtol = 2.0f-3
     end
     @test call_on_device(OpenCL.half_divide, x, y) ≈ x / y rtol = 2.0f-3
     @test call_on_device(OpenCL.half_powr, x, y) ≈ x^y rtol = 2.0f-3
