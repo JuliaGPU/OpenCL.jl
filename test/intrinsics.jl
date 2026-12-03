@@ -205,6 +205,40 @@ end
     @test call_on_device(OpenCL.mad, x, y, z) ≈ x * y + z
 end
 
+fastmath_kernel(a, b) = (@inbounds a[1] = @fastmath exp2(b[1]) / log2(b[2]); return)
+# spirv2clc doesn't implement the native_* extended instructions
+if OpenCL.resolve_program_backend(cl.device(), OpenCL.program_backend()) !== :spirv
+    @test_skip "native math through spirv2clc"
+else
+    # native precision is implementation-defined: only check that the result is close
+    @testset "native - $T" for T in filter(T -> T in (Float16, Float32), float_types)
+        x = T(0.5) + rand(T)
+        y = T(0.5) + rand(T)
+        rtol = T == Float16 ? 1.0e-2 : 1.0e-3
+        @testset "$f" for (f, ref) in [
+                OpenCL.native_cos => cos, OpenCL.native_sin => sin, OpenCL.native_tan => tan,
+                OpenCL.native_exp => exp, OpenCL.native_exp2 => exp2, OpenCL.native_exp10 => exp10,
+                OpenCL.native_log => log, OpenCL.native_log2 => log2, OpenCL.native_log10 => log10,
+                OpenCL.native_recip => inv, OpenCL.native_rsqrt => x -> 1 / sqrt(x),
+                OpenCL.native_sqrt => sqrt,
+            ]
+            @test call_on_device(f, x) ≈ ref(x) rtol = rtol
+        end
+        @test call_on_device(OpenCL.native_divide, x, y) ≈ x / y rtol = rtol
+        @test call_on_device(OpenCL.native_powr, x, y) ≈ x^y rtol = rtol
+    end
+
+    @testset "@fastmath uses native functions" begin
+        a = CLArray(zeros(Float32, 1))
+        b = CLArray(Float32[0.5, 3])
+        ir = sprint(io -> @device_code_llvm io=io @opencl fastmath_kernel(a, b))
+        @test occursin("native_exp2", ir)
+        @test occursin("native_log2", ir)
+        @test occursin("native_divide", ir)
+        @test Array(a)[1] ≈ exp2(0.5f0) / log2(3.0f0) rtol = 1.0f-3
+    end
+end
+
 # Base compares rationals using the 128-bit products of their numerators and denominators,
 # which GPUToolbox computes in 64-bit words instead
 @testset "rational comparisons" begin

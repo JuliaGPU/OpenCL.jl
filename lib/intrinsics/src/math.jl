@@ -233,7 +233,40 @@ end
 @device_function rootn(x::Float64, y::Int32) = @builtin_ccall("rootn", Float64, (Float64, Int32), x, y)
 
 
-# TODO: half and native
+# native: implementation-defined precision, typically a single hardware instruction
+# (float, and half with cl_khr_fp16; no double)
+
+for T in (Float16, Float32)
+    for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :recip, :rsqrt, :sin, :sqrt, :tan)
+        nf = Symbol(:native_, f)
+        if T == Float16 && f in (:cos, :sin, :tan)
+            # through Float32: PoCL lacks the half versions, and on Intel Xe they are
+            # within 7% of the Float32 detour
+            @eval @device_function $nf(x::Float16) = Float16($nf(Float32(x)))
+        else
+            @eval @device_function $nf(x::$T) = @builtin_ccall($(String(nf)), $T, ($T,), x)
+        end
+    end
+    for f in (:divide, :powr)
+        nf = Symbol(:native_, f)
+        @eval @device_function $nf(x::$T, y::$T) = @builtin_ccall($(String(nf)), $T, ($T, $T), x, y)
+    end
+end
+
+# `@fastmath` uses the native functions, like CUDA.jl's fast intrinsics. Without these, the
+# fast variants fall back to the correctly rounded builtins.
+for T in (Float16, Float32)
+    for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :sin, :tan)
+        @eval @device_override Base.FastMath.$(Symbol(f, :_fast))(x::$T) = $(Symbol(:native_, f))(x)
+    end
+    @eval begin
+        @device_override Base.FastMath.sincos_fast(x::$T) = (native_sin(x), native_cos(x))
+        @device_override Base.FastMath.div_fast(x::$T, y::$T) = native_divide(x, y)
+        @device_override Base.FastMath.inv_fast(x::$T) = native_recip(x)
+    end
+end
+
+# TODO: half_ functions
 
 function _mulhi(a::Int64, b::Int64)
     shift = sizeof(a) * 4
