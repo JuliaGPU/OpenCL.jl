@@ -266,7 +266,16 @@ for T in (Float16, Float32)
     end
 end
 
-# TODO: half_ functions
+# half_: Float32 with at least 11 bits of precision (not half arguments)
+
+for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :recip, :rsqrt, :sin, :sqrt, :tan)
+    hf = Symbol(:half_, f)
+    @eval @device_function $hf(x::Float32) = @builtin_ccall($(String(hf)), Float32, (Float32,), x)
+end
+for f in (:divide, :powr)
+    hf = Symbol(:half_, f)
+    @eval @device_function $hf(x::Float32, y::Float32) = @builtin_ccall($(String(hf)), Float32, (Float32, Float32), x, y)
+end
 
 function _mulhi(a::Int64, b::Int64)
     shift = sizeof(a) * 4

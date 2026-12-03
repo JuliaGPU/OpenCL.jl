@@ -239,6 +239,23 @@ else
     end
 end
 
+# half_ allows up to 8192 ulp, ≈ 2^-10 relative error
+@testset "half_" begin
+    x = 0.5f0 + rand(Float32)
+    y = 0.5f0 + rand(Float32)
+    @testset "$f" for (f, ref) in [
+            OpenCL.half_cos => cos, OpenCL.half_sin => sin, OpenCL.half_tan => tan,
+            OpenCL.half_exp => exp, OpenCL.half_exp2 => exp2, OpenCL.half_exp10 => exp10,
+            OpenCL.half_log => log, OpenCL.half_log2 => log2, OpenCL.half_log10 => log10,
+            OpenCL.half_recip => inv, OpenCL.half_rsqrt => x -> 1 / sqrt(x),
+            OpenCL.half_sqrt => sqrt,
+        ]
+        @test call_on_device(f, x) ≈ ref(x) rtol = 2.0f-3
+    end
+    @test call_on_device(OpenCL.half_divide, x, y) ≈ x / y rtol = 2.0f-3
+    @test call_on_device(OpenCL.half_powr, x, y) ≈ x^y rtol = 2.0f-3
+end
+
 # Base compares rationals using the 128-bit products of their numerators and denominators,
 # which GPUToolbox computes in 64-bit words instead
 @testset "rational comparisons" begin
