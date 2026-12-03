@@ -233,7 +233,52 @@ end
 @device_function rootn(x::Float64, y::Int32) = @builtin_ccall("rootn", Float64, (Float64, Int32), x, y)
 
 
-# TODO: half and native
+# native: implementation-defined precision, typically a single hardware instruction
+# (float, and half with cl_khr_fp16; no double)
+
+for T in (Float16, Float32)
+    for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :recip, :rsqrt, :sin, :sqrt, :tan)
+        nf = Symbol(:native_, f)
+        if T == Float16 && f in (:cos, :sin, :tan)
+            # through Float32: PoCL lacks the half versions, and on Intel Xe they are
+            # within 7% of the Float32 detour
+            @eval @device_function $nf(x::Float16) = Float16($nf(Float32(x)))
+        else
+            @eval @device_function $nf(x::$T) = @builtin_ccall($(String(nf)), $T, ($T,), x)
+        end
+    end
+    for f in (:divide, :powr)
+        nf = Symbol(:native_, f)
+        @eval @device_function $nf(x::$T, y::$T) = @builtin_ccall($(String(nf)), $T, ($T, $T), x, y)
+    end
+end
+
+# `@fastmath` using the native functions, like CUDA.jl's fast intrinsics. A separate table, so
+# back ends whose toolchain can't lower native_* (e.g. spirv2clc) can leave it out of the stack.
+# Plain (not consistent) overlays: native results differ from what Base's fast variants compute.
+Base.Experimental.@MethodTable(fastmath_overrides)
+
+for T in (Float16, Float32)
+    for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :sin, :tan)
+        @eval Base.Experimental.@overlay fastmath_overrides Base.FastMath.$(Symbol(f, :_fast))(x::$T) = $(Symbol(:native_, f))(x)
+    end
+    @eval begin
+        Base.Experimental.@overlay fastmath_overrides Base.FastMath.sincos_fast(x::$T) = (native_sin(x), native_cos(x))
+        Base.Experimental.@overlay fastmath_overrides Base.FastMath.div_fast(x::$T, y::$T) = native_divide(x, y)
+        Base.Experimental.@overlay fastmath_overrides Base.FastMath.inv_fast(x::$T) = native_recip(x)
+    end
+end
+
+# half_: Float32 with at least 11 bits of precision (not half arguments)
+
+for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :recip, :rsqrt, :sin, :sqrt, :tan)
+    hf = Symbol(:half_, f)
+    @eval @device_function $hf(x::Float32) = @builtin_ccall($(String(hf)), Float32, (Float32,), x)
+end
+for f in (:divide, :powr)
+    hf = Symbol(:half_, f)
+    @eval @device_function $hf(x::Float32, y::Float32) = @builtin_ccall($(String(hf)), Float32, (Float32, Float32), x, y)
+end
 
 function _mulhi(a::Int64, b::Int64)
     shift = sizeof(a) * 4
