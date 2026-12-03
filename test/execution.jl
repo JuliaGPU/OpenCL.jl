@@ -75,6 +75,11 @@ end
     bar(a) = @opencl kernel(a)
     @inferred bar(CLArray([1]))
 
+    # also with 32 or more arguments, where `map` over a tuple isn't inferred
+    many(args...) = return
+    baz(args) = @opencl many(args...)
+    @inferred baz(ntuple(_ -> CLArray([1]), 40))
+
     # keyword-argument handling relies on concrete evaluation of helpers that grow
     # arrays, which our overlays of error paths must not inhibit
     function range_kernel(a)
