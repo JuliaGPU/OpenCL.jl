@@ -151,6 +151,36 @@ end
     end
 end
 
+# SpecialFunctions' BigFloat `erfcx` evaluates exp(x²)·erfc(x) for x ≤ 2^15 when `long` is
+# 32 bits (Windows), which exceeds MPFR's exponent range and yields NaN for x ≳ 27300. For
+# x > 2^14 this uses the asymptotic series (DLMF 7.12.1) instead; its terms shrink by a
+# factor of at least 2^28 there, and the error is below the first omitted term.
+function erfcx_reference(x::BigFloat)
+    (isfinite(x) && x > 0x1p14) || return SpecialFunctions.erfcx(x)
+    v = 1 / (2 * x * x)
+    s = w = one(x)
+    k = 1
+    while abs(w) > eps(BigFloat) / 4
+        w *= -k * v
+        s += w
+        k += 2
+    end
+    return s / (x * sqrt(BigFloat(π)))
+end
+
+# `erfcx` is implemented in Julia rather than by an OpenCL builtin, so check it against a
+# 256-bit reference across the whole range, including overflow for negative arguments.
+@testset "SpecialFunctions.erfcx - $T" for T in float_types
+    mags = filter(isfinite, T.(exp2.(range(log2(floatmin(T)), log2(floatmax(T)); length=500))))
+    lin = T.(range(0, 30; length=301))
+    xs = [mags; -mags; lin; -lin; T(Inf); -T(Inf); T(NaN)]
+    ys = Array(SpecialFunctions.erfcx.(CLArray(xs)))
+    refs = setprecision(() -> T.(erfcx_reference.(big.(xs))), BigFloat, 256)
+    # the bound allows for the device's `expm1`, which OpenCL requires to be within 3 ulp
+    agrees(y, r) = isequal(y, r) || (isfinite(r) && abs(big(y) - big(r)) <= 4 * eps(r))
+    @test isempty(xs[.!agrees.(ys, refs)])
+end
+
 # Regression test for #428: `^(::Float, ::Int64)` must not truncate the
 # exponent through Int32, since `y % Int32` wraps for |y| ≥ 2^31 and would
 # flip the sign of the exponent (producing 0 instead of Inf, etc.).
