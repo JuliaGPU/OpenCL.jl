@@ -171,10 +171,12 @@ function (gen::ConstantArrayIR)(builder)
     # create a global memory global variable
     # TODO: global_var alignment?
     T_global = LLVM.ArrayType(T_val, length(data))
-    # XXX: why can't we use a single name like emit_shmem
+    # every call site links in its own, identical definition of the table under this name.
+    # ODR linkage lets the linker keep a single one, where internal definitions would be
+    # renamed apart and all kept.
     gv = GlobalVariable(current_module(builder), T_global, "gpu_$(name)_data",
                         AS.UniformConstant)
-    gv.linkage = LLVM.Linkage.Internal
+    gv.linkage = LLVM.Linkage.LinkOnceODR
     gv.initializer = ConstantArray(data)
     gv.alignment = 16
 
