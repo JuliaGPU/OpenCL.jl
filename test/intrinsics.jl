@@ -596,6 +596,12 @@ end # if cl.sub_groups_supported(cl.device())
     e = call_on_device(fma, v, w, x)
     @test all(e[i] ≈ fma(v[i], w[i], x[i]) for i in 1:N)
 
+    # round: ties to even, unlike OpenCL's `round` (JuliaGPU/OpenCL.jl#648)
+    ties = (T(-2.5), T(-0.5), T(0.5), T(1.5), T(2.5))
+    r = Vec{N, T}(ntuple(i -> ties[mod1(i, length(ties))], N))
+    round_result = call_on_device(round, r)
+    @test all(round_result[i] === round(r[i]) for i in 1:N)
+
     # special cases: ilogb, ldexp, ^ with Int32, rootn
     v_pos = Vec{N, T}(ntuple(_ -> rand(T) + T(1), N))
     @test call_on_device(OpenCL.ilogb, v_pos) isa Vec{N, Int32}
