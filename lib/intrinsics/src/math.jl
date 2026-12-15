@@ -4,8 +4,6 @@ using Base: @assume_effects
 
 # TODO: vector types
 const generic_types = [Float16, Float32, Float64]
-const generic_types_float = [Float32]
-const generic_types_double = [Float64]
 
 
 # constants
@@ -116,34 +114,6 @@ end
 @device_override Base.trunc(x::$gentype) = @builtin_ccall("trunc", $gentype, ($gentype,), x)
 
 end
-end
-
-
-# generically typed -- only floats
-
-for gentypef in generic_types_float
-
-if gentypef !== Float32
-@eval begin
-@device_override Base.max(x::$gentypef, y::Float32) = @builtin_ccall("fmax", $gentypef, ($gentypef, Float32), x, y)
-@device_override Base.min(x::$gentypef, y::Float32) = @builtin_ccall("fmin", $gentypef, ($gentypef, Float32), x, y)
-end
-end
-
-end
-
-
-# generically typed -- only doubles
-
-for gentyped in generic_types_double
-
-if gentyped !== Float64
-@eval begin
-@device_override Base.min(x::$gentyped, y::Float64) = @builtin_ccall("fmin", $gentyped, ($gentyped, Float64), x, y)
-@device_override Base.max(x::$gentyped, y::Float64) = @builtin_ccall("fmax", $gentyped, ($gentyped, Float64), x, y)
-end
-end
-
 end
 
 
