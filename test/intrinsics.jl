@@ -602,6 +602,14 @@ end # if cl.sub_groups_supported(cl.device())
     round_result = call_on_device(round, r)
     @test all(round_result[i] === round(r[i]) for i in 1:N)
 
+    # rem: truncated quotient, unlike OpenCL's `remainder` (JuliaGPU/OpenCL.jl#648)
+    num = (T(5.5), T(-5.5), T(3.75), T(-3.75), T(7))
+    den = (T(2), T(2), T(-1), T(-1), T(4))
+    rx = Vec{N, T}(ntuple(i -> num[mod1(i, length(num))], N))
+    ry = Vec{N, T}(ntuple(i -> den[mod1(i, length(den))], N))
+    rem_result = call_on_device(rem, rx, ry)
+    @test all(rem_result[i] === rem(rx[i], ry[i]) for i in 1:N)
+
     # special cases: ilogb, ldexp, ^ with Int32, rootn
     v_pos = Vec{N, T}(ntuple(_ -> rand(T) + T(1), N))
     @test call_on_device(OpenCL.ilogb, v_pos) isa Vec{N, Int32}
