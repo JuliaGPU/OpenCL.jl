@@ -82,4 +82,8 @@ for M in (cl.UnifiedDeviceMemory, cl.SharedVirtualMemory, cl.Buffer)
     precompile(Tuple{typeof(free), Managed{M}})
 end
 
+function __init__()
+    GPUCompiler.freeze!(initialization_world)
+end
+
 end

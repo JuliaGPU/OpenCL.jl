@@ -68,7 +68,9 @@ function return_type(@nospecialize(func), @nospecialize(tt))
     source = methodinstance(typeof(func), tt)
     config = compiler_config(cl.device())
     job = CompilerJob(source, config)
-    interp = GPUCompiler.get_interpreter(job)
     sig = Base.signature_type(func, tt)
-    Core.Compiler._return_type(interp, sig)
+    GPUCompiler.invoke_compiler(infer_return_type, job, sig)::Type
 end
+
+infer_return_type(@nospecialize(job::CompilerJob), @nospecialize(sig)) =
+    Core.Compiler._return_type(GPUCompiler.get_interpreter(job), sig)

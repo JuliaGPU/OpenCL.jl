@@ -306,7 +306,7 @@ function clfunction_link(mi::Core.MethodInstance; kwargs...)
         config = compiler_config(cl.device(); kwargs...)::OpenCLCompilerConfig
         job = CompilerJob(mi, config)
 
-        res = compile_or_lookup(job)::OpenCLResults
+        res = GPUCompiler.invoke_compiler(compile_or_lookup, job)::OpenCLResults
 
         # Resolve the cl.Kernel for the active context. Linear scan over the
         # session-local cache; almost always n=1, so this is one `===` compare.
