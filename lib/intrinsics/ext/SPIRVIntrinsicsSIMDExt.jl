@@ -110,4 +110,7 @@ for N in [2, 3, 4, 8, 16]
     end
 end
 
+# see SPIRVIntrinsicsSpecialFunctionsExt
+__init__() = append!(SPIRVIntrinsics.known_intrinsics, known_intrinsics)
+
 end # module
