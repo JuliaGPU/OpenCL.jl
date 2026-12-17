@@ -42,6 +42,15 @@ mutable struct OpenCLResults
 end
 
 GPUCompiler.runtime_module(::CompilerJob{<:Any,OpenCLCompilerParams}) = OpenCL
+
+# Run the compiler in the world at the end of `__init__`, so that methods added by packages
+# loaded later can't invalidate the compiler code that was precompiled. Kernels are still
+# compiled in the caller's world. Only for our own job type: packages that implement the
+# compiler interface for other parameters do so after we initialized. To edit the compiler
+# with Revise.jl, call `GPUCompiler.unfreeze_compiler!()`.
+const initialization_world = GPUCompiler.FrozenWorld()
+GPUCompiler.compiler_world(::OpenCLCompilerJob) = initialization_world
+
 GPUCompiler.uses_exception_sites(::CompilerJob{<:Any,OpenCLCompilerParams}) = true
 
 # SPIR-V doesn't support 128-bit integers, so keep 64-bit integer math (e.g. `Rational`
@@ -65,9 +74,6 @@ GPUCompiler.isintrinsic(job::OpenCLCompilerJob, fn::String) =
            Tuple{CompilerJob{SPIRVCompilerTarget}, typeof(fn)},
            job, fn) ||
     in(fn, known_intrinsics) ||
-    let SPIRVIntrinsicsSIMDExt = Base.get_extension(SPIRVIntrinsics, :SPIRVIntrinsicsSIMDExt)
-        SPIRVIntrinsicsSIMDExt !== nothing && in(fn, SPIRVIntrinsicsSIMDExt.known_intrinsics)
-    end ||
     contains(fn, "__spirv_")
 
 GPUCompiler.kernel_state_type(::OpenCLCompilerJob) = KernelState

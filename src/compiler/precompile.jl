@@ -30,7 +30,13 @@ end
 @static if VERSION >= v"1.11" && llvm_to_spirv_backend === :llvm
     # a failing workload only costs latency, so it mustn't fail precompilation
     try
-        @compile_workload compile_or_lookup(precompile_job())
+        @compile_workload begin
+            job = precompile_job()
+            compile_or_lookup(job)
+            # reflection compiles with stages of its own, which launches don't run
+            GPUCompiler.code_llvm(devnull, job)
+            GPUCompiler.code_native(devnull, job)
+        end
     catch err
         @debug "OpenCL.jl's precompile workload failed" exception=(err, catch_backtrace())
     end
