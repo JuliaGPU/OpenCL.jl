@@ -54,7 +54,10 @@ steps:
             println("+++ :julia: Running tests")
             using InteractiveUtils
             InteractiveUtils.versioninfo()
-            Pkg.test(; coverage=true, test_args=`--platform={{matrix.pocl}} --verbose`)'
+            # Skip the second pass over the OpenCL C source path (`poclc/`), which every
+            # PoCL job on GitHub Actions covers: run serially, as the memory-starved
+            # Mac minis often do, both passes exceed the timeout.
+            Pkg.test(; coverage=true, test_args=`--platform={{matrix.pocl}} --verbose !poclc/`)'
         agents:
           queue: "metal"
         if: |
