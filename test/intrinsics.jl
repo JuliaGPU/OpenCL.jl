@@ -155,6 +155,7 @@ end
 # 32 bits (Windows), which exceeds MPFR's exponent range and yields NaN for x ≳ 27300. For
 # x > 2^14 this uses the asymptotic series (DLMF 7.12.1) instead; its terms shrink by a
 # factor of at least 2^28 there, and the error is below the first omitted term.
+# SpecialFunctions#584 fixes this upstream; drop this once a release with it is required.
 function erfcx_reference(x::BigFloat)
     (isfinite(x) && x > 0x1p14) || return SpecialFunctions.erfcx(x)
     v = 1 / (2 * x * x)

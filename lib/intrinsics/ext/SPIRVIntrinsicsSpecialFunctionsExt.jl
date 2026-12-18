@@ -21,7 +21,7 @@ end
 #
 # The implementation is based on
 #   Shepherd & Laframboise, "Chebyshev approximation of (1+2x)exp(x²)erfc x in 0 ≤ x < ∞",
-#   Math. Comp. 36 (1981), 249–253).
+#   Math. Comp. 36 (1981), 249–253.
 #
 # Write `a = |x|`, and split the `a` axis into two pieces, `0 <= a <= K` and `a > K`.
 # The authors take `K = 4`. Also let `q = (a-K)/(a+K) ∈ [-1, 1]` for the entire `a` axis.
