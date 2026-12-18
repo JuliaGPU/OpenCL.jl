@@ -180,6 +180,17 @@ if cl.USMBackend() in cl.supported_memory_backends(cl.device())
         @test OpenCL.memtype(e) == cl.UnifiedSharedMemory
     end
 
+    @testset "filling host memory" begin
+        a = CLVector{Int, cl.UnifiedHostMemory}(zeros(Int, 4))
+        queue = cl.CmdQueue()
+        cl.queue!(queue) do
+            fill!(a, 7)
+            @test a.data[].queue === queue
+        end
+        fill!(view(a, 2:3), 1)
+        @test Array(a) == [7, 1, 1, 7]
+    end
+
     @testset "resizing host memory" begin
         a = CLVector{Int, cl.UnifiedHostMemory}([1, 2, 3])
         resize!(a, 5)

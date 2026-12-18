@@ -538,7 +538,7 @@ fill(v, dims...) = fill!(CLArray{typeof(v)}(undef, dims...), v)
 fill(v, dims::Dims) = fill!(CLArray{typeof(v)}(undef, dims...), v)
 
 fill_aligned(A::CLArray{T, <:Any, <:cl.AbstractPointerMemory}) where {T} =
-    iszero((UInt(convert(CLPtr{T}, A.data[].mem)) + A.offset) % sizeof(T))
+    iszero((UInt(pointer(A.data[].mem)) + A.offset) % sizeof(T))
 fill_aligned(A::CLArray{T}) where {T} = iszero(A.offset % sizeof(T))
 
 function Base.fill!(A::DenseCLArray{T}, val) where {T}
@@ -556,6 +556,10 @@ function Base.fill!(A::DenseCLArray{T}, val) where {T}
             GC.@preserve A begin
                 if memtype(A) == cl.SharedVirtualMemory
                     cl.enqueue_svm_fill(pointer(A), convert(T, val), length(A))
+                elseif memtype(A) == cl.UnifiedHostMemory
+                    # host USM only converts to a host `Ptr`; `device_convert` also records the use
+                    cl.enqueue_usm_fill(device_convert(Ptr{T}, A.data[]) + A.offset,
+                        convert(T, val), length(A))
                 elseif memtype(A) <: cl.UnifiedMemory
                     cl.enqueue_usm_fill(pointer(A), convert(T, val), length(A))
                 else
