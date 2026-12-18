@@ -166,6 +166,53 @@ end
     end
 end
 
+# Integer exponents in Base's power-by-squaring range are computed by compensated power by
+# squaring instead of with the `pow` builtin. Check the accuracy against a BigFloat
+# reference, for inputs whose powers cover the normal range, and that a literal exponent
+# computes the same value as a runtime one.
+@testset "^(::$T, ::Int64) accuracy" for T in float_types
+    ulps(r, x, n) = (ref = big(x)^n; Float64(abs(big(r) - ref) / eps(T(ref))))
+    for n in (4, 5, 7, 16, 33, 255, 1024, 4096, 24576, -3, -4, -17, -1024, -4096)
+        lo, hi = minmax(log2(floatmin(T)) / n, log2(floatmax(T)) / n)
+        xs = [T(exp2(lo + (hi - lo) * (i + 0.5) / 10_000)) * (isodd(i) ? -1 : 1) for i in 0:9_999]
+        filter!(x -> floatmin(T) <= abs(T(big(x)^n)) <= floatmax(T), xs)
+        res = Array(map(x -> x^n, CLArray(xs)))
+        @test maximum(ulps.(res, xs, n)) <= (T == Float16 ? 1 : 2)
+    end
+
+    xs = rand(T, 1024) .* 4 .- 2
+    # Float16 powers in Float32 used to give a different result for this one
+    T == Float16 && push!(xs, reinterpret(Float16, 0x1c0a))
+    xs = CLArray(xs)
+    for (n, f) in ((-2, x -> x^-2), (3, x -> x^3), (4, x -> x^4), (5, x -> x^5),
+                   (-4, x -> x^-4), (17, x -> x^17))
+        @test Array(map(f, xs)) == Array(map(x -> x^n, xs))
+    end
+end
+
+@testset "^(::$T, ::Int64) special values" for T in float_types
+    xs = T[0, -0.0, 1, -1, 2, -2, 0.5, -0.5, Inf, -Inf, NaN, floatmax(T), -floatmin(T)]
+    for n in (4, 5, -4, -5, 100, 101, -100, -101)
+        @test isequal(Array(map(x -> x^n, CLArray(xs))), T.(big.(xs) .^ n))
+    end
+end
+
+# powers just below `floatmax`, which overflowed with an unnormalized high part
+@testset "^(::$T, ::Int64) close to overflow" for T in float_types
+    T == Float16 && continue
+    cases = T == Float32 ? ((0.91700405f0, -1024), (reinterpret(Float32, 0x44cb2ff5), 12)) :
+                           ((2.00271474561164, 1022),)
+    for (x, n) in cases
+        @test Array(map(x -> x^n, CLArray([x])))[1] === T(big(x)^n)
+    end
+end
+
+literal_exponent_kernel(a) = (@inbounds a[1] = a[1]^4 + a[2]^-5; return)
+@testset "^(::$T, ::Int64) with a literal exponent doesn't call pow" for T in float_types
+    ir = sprint(io -> @device_code_llvm io=io @opencl launch=false literal_exponent_kernel(CLArray(T[2, 3])))
+    @test !occursin(r"call .*(@_Z\d+pow|@llvm\.pow)", ir)
+end
+
 @testset "OpenCL-specific unary - $T" for T in float_types
     @testset "$f" for f in [
             OpenCL.acospi,

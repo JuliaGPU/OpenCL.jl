@@ -185,40 +185,60 @@ end
 # pown(x::Float64{n}, y::Int32{n}) = @builtin_ccall("pown", Float64{n}, (Float64{n}, Int32{n}), x, y)
 @device_override Base.:(^)(x::Float64, y::Int32) = @builtin_ccall("pown", Float64, (Float64, Int32), x, y)
 
-# Base's `^(::Union{Float16,Float32,Float64}, ::Int64)` widens Float32/16
-# through Float64 (broken on backends without FP64) and in all cases leaves a
-# runtime `pown` in the generated code. Mark the override `:foldable` so
-# literal expressions like `Float32(2)^(-32)` const-fold to a compile-time
-# constant, and fall back to the float-exponent `pow` for the tail (matches
-# Base's own fallback for out-of-range integer exponents since 1.12; see
-# `base/special/pow.jl`), restoring the sign for odd exponents that aren't
-# exactly representable as a float.
-@device_override @assume_effects :foldable @inline function Base.:(^)(x::Float16, y::Int64)
+# Base computes Float32 integer powers by squaring in Float64, which not every device
+# supports, and Float16 ones in Float32. Square in the argument's own type instead, with
+# compensated arithmetic to keep the result accurate: a literal exponent then unrolls to
+# a few multiplications and FMAs instead of a `pow` call. Like Base, exponents outside of
+# the range where Base squares use the float `pow`, restoring the sign for odd exponents
+# that aren't exactly representable as a float. The override is `:foldable` so that
+# literal expressions like `Float32(2)^(-32)` const-fold.
+@device_override @assume_effects :foldable @inline function Base.:(^)(x::T, y::Int64) where {T<:Union{Float16,Float32,Float64}}
+    y == -2 && return (i = inv(x); i * i)
     y == -1 && return inv(x)
     y == 0  && return one(x)
     y == 1  && return x
     y == 2  && return x * x
     y == 3  && return x * x * x
-    z = abs(x) ^ Float16(y)
+    # Float32 has the range and precision for any Float16 power
+    T === Float16 && return Float16(Float32(x) ^ y)
+    -4096 <= y <= 24576 && return compensated_power_by_squaring(x, y)
+    z = abs(x) ^ T(y)
     isodd(y) ? copysign(z, x) : z
 end
-@device_override @assume_effects :foldable @inline function Base.:(^)(x::Float32, y::Int64)
-    y == -1 && return inv(x)
-    y == 0  && return one(x)
-    y == 1  && return x
-    y == 2  && return x * x
-    y == 3  && return x * x * x
-    z = abs(x) ^ Float32(y)
-    isodd(y) ? copysign(z, x) : z
+
+# Based on Base's `pow_body(::Float64, ::Integer)`: every power is carried as an
+# unevaluated sum `hi + lo`, with the rounding errors of the products recovered with FMAs.
+# Unlike Base, the pairs are renormalized after every product. Without that, the low parts
+# grow until the terms this neglects matter in Float32, and the high part can overflow
+# while the sum doesn't. With it, results are within 0.5 ulp in measurements, except close
+# to `floatmin` where the low parts are subnormal (1.5 ulp).
+@inline function compensated_power_by_squaring(x::T, n::Int64) where {T}
+    # renormalizing turns -0.0 into 0.0, so square the magnitude and restore the sign last
+    negate = signbit(x) & isodd(n)
+    ax = abs(x)
+    xhi, xlo = ax, zero(T)
+    if n < 0
+        xhi = inv(ax)
+        isfinite(ax) && (xlo = -fma(ax, xhi, -one(T)) * xhi)
+        n = -n
+    end
+    yhi, ylo = one(T), zero(T)
+    while n > 1
+        isodd(n) && ((yhi, ylo) = mul_pairs(xhi, xlo, yhi, ylo))
+        xhi, xlo = mul_pairs(xhi, xlo, xhi, xlo)
+        n >>>= 1
+    end
+    z = fma(xhi, yhi, muladd(yhi, xlo, xhi * ylo))
+    # renormalizing an overflowed pair gives a NaN
+    z = ifelse(isnan(z) & !isnan(x), T(Inf), z)
+    return ifelse(negate, -z, z)
 end
-@device_override @assume_effects :foldable @inline function Base.:(^)(x::Float64, y::Int64)
-    y == -1 && return inv(x)
-    y == 0  && return one(x)
-    y == 1  && return x
-    y == 2  && return x * x
-    y == 3  && return x * x * x
-    z = abs(x) ^ Float64(y)
-    isodd(y) ? copysign(z, x) : z
+
+@inline function mul_pairs(ahi::T, alo::T, bhi::T, blo::T) where {T}
+    hi = ahi * bhi
+    lo = fma(ahi, bhi, -hi) + muladd(ahi, blo, bhi * alo)
+    s = hi + lo
+    return s, lo - (s - hi)
 end
 
 # remquo(x::Float32{n}, y::Float32{n}, Int32{n} *quo) = @builtin_ccall("remquo", Float32{n}, (Float32{n}, Float32{n}, Int32{n} *), x, y, quo)
