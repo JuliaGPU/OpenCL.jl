@@ -120,6 +120,13 @@ end
     # a kernel with a global/local size of 1
     evt = cl.enqueue_task(k)
     @test Array(d_arr) == [3f0]
+
+    # host memory only has a host address, so it is passed as a `Ptr`
+    if cl.USMBackend() in cl.supported_memory_backends(cl.device())
+        h_arr = CLVector{Float32, cl.UnifiedHostMemory}([1f0])
+        clcall(k, Tuple{Ptr{Float32}}, h_arr)
+        @test Array(h_arr) == [2f0]
+    end
 end
 
 @testset "packed structures" begin

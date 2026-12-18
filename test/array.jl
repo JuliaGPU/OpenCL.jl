@@ -179,6 +179,15 @@ if cl.USMBackend() in cl.supported_memory_backends(cl.device())
         e = c .+ d
         @test OpenCL.memtype(e) == cl.UnifiedSharedMemory
     end
+
+    @testset "resizing host memory" begin
+        a = CLVector{Int, cl.UnifiedHostMemory}([1, 2, 3])
+        resize!(a, 5)
+        @test length(a) == 5
+        @test Array(a)[1:3] == [1, 2, 3]
+        resize!(a, 2)
+        @test Array(a) == [1, 2]
+    end
 end
 
 @testset "merging memory types in broadcasts" begin
