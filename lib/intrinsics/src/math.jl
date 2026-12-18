@@ -245,6 +245,38 @@ for f in (:divide, :powr)
     end
 end
 
+# `@fastmath` using the native functions, like CUDA.jl's fast intrinsics.
+#
+# These are separate tables that a back end adds to its method table stack, as whether the
+# native functions pay off depends on the device, and some toolchains can't lower them at all
+# (e.g. spirv2clc). They are split by what the measurements so far say:
+#
+# - `fastmath_trig_overrides`: `sin`, `cos`, `tan` and `sincos`. On PoCL's CPU device these
+#   are 20-65% faster than the accurate builtins (`sincos` 4x), with errors of 2-3 ulp, but
+#   only for arguments up to about 10^4 in magnitude: the argument reduction is inaccurate
+#   beyond that (absolute errors of about 0.03 at 10^6). 2.8-3.5x faster on Intel Xe.
+# - `fastmath_explog_overrides`: `exp`, `exp2`, `exp10`, `log`, `log2` and `log10`. On PoCL
+#   these are the accurate builtins; they are faster on Intel Xe.
+#
+# Left out on purpose: `pow_fast` (PoCL's `native_powr` is 3x slower than `pow`), and
+# `div_fast` and `inv_fast`, where `native_divide` and `native_recip` are no faster on PoCL
+# and, being opaque calls, keep LLVM from folding and vectorizing the division.
+#
+# Plain (not consistent) overlays: native results differ from what Base's fast variants
+# compute.
+Base.Experimental.@MethodTable(fastmath_trig_overrides)
+Base.Experimental.@MethodTable(fastmath_explog_overrides)
+
+for T in (Float16, Float32)
+    for f in (:cos, :sin, :tan)
+        @eval Base.Experimental.@overlay fastmath_trig_overrides Base.FastMath.$(Symbol(f, :_fast))(x::$T) = $(Symbol(:native_, f))(x)
+    end
+    @eval Base.Experimental.@overlay fastmath_trig_overrides Base.FastMath.sincos_fast(x::$T) = (native_sin(x), native_cos(x))
+    for f in (:exp, :exp2, :exp10, :log, :log2, :log10)
+        @eval Base.Experimental.@overlay fastmath_explog_overrides Base.FastMath.$(Symbol(f, :_fast))(x::$T) = $(Symbol(:native_, f))(x)
+    end
+end
+
 # half_: Float32 with at least 11 bits of precision (not half arguments)
 
 for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :recip, :rsqrt, :sin, :sqrt, :tan)
