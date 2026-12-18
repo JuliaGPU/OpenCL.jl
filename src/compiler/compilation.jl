@@ -7,8 +7,6 @@ Base.@kwdef struct OpenCLCompilerParams <: AbstractCompilerParams
     features::FeatureSet = zero(FeatureSet)
     # requested backend policy; kept here so the cache keys on it (the backends share a context)
     program_backend::Symbol = :auto
-    # lower `@fastmath` to the native_* builtins, which spirv2clc can't translate
-    native_fastmath::Bool = true
 end
 
 const OpenCLCompilerConfig = CompilerConfig{SPIRVCompilerTarget, OpenCLCompilerParams}
@@ -59,11 +57,8 @@ GPUCompiler.uses_exception_sites(::CompilerJob{<:Any,OpenCLCompilerParams}) = tr
 # comparisons) that Base computes with them out of Int128. Some of Base's exceptions format
 # their message with `string`, which doesn't compile, so throw those with a constant message.
 function GPUCompiler.method_tables(job::OpenCLCompilerJob)
-    tables = (method_table, SPIRVIntrinsics.method_table)
-    if job.config.params.native_fastmath
-        tables = (tables..., SPIRVIntrinsics.fastmath_trig_overrides,
-                  SPIRVIntrinsics.fastmath_explog_overrides)
-    end
+    tables = (method_table, SPIRVIntrinsics.method_table,
+              SPIRVIntrinsics.fastmath_trig_overrides, SPIRVIntrinsics.fastmath_explog_overrides)
     if job.config.target.supports_fp64
         (tables..., GPUToolbox.Overlays.int128_overrides, GPUToolbox.Overlays.throw_overrides)
     else
@@ -234,8 +229,7 @@ end
                                    validate=true, extensions=spirv_ext, atomics,
                                    backend=llvm_to_spirv_backend,
                                    driver=spirv_driver(dev), kwargs...)
-    params = OpenCLCompilerParams(; sub_group_size, features, program_backend=backend,
-                                    native_fastmath=!source)
+    params = OpenCLCompilerParams(; sub_group_size, features, program_backend=backend)
     CompilerConfig(target, params; kernel, name, always_inline, debug_level)
 end
 

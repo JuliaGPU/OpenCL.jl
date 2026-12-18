@@ -252,13 +252,9 @@ end
     @test call_on_device(OpenCL.mad, x, y, z) ≈ x * y + z
 end
 
-# spirv2clc doesn't implement the native_* extended instructions (`@fastmath` avoids them there)
-source_backend = OpenCL.resolve_program_backend(cl.device(), OpenCL.program_backend()) === :opencl
-source_backend && @test_skip "native math through spirv2clc"
-
 # native precision is implementation-defined: only check that the result is close.
 # the half-precision methods compute in single precision, so they work on every device.
-source_backend || @testset "native - $T" for T in filter(T -> T in (Float16, Float32), float_types)
+@testset "native - $T" for T in filter(T -> T in (Float16, Float32), float_types)
     x = T(0.5) + rand(T)
     y = T(0.5) + rand(T)
     rtol = T == Float16 ? 1.0e-2 : 1.0e-3
@@ -301,8 +297,8 @@ end
 fastmath_div_kernel(a, b) = (@inbounds a[1] = @fastmath inv(b[1]) + b[1] / b[2] + b[1]^b[2]; return)
 
 @testset "@fastmath - $FT" for FT in float_types
-    # single and half precision use the native functions, except on the OpenCL C source path
-    native = !source_backend && FT != Float64
+    # single and half precision use the native functions
+    native = FT != Float64
     uses(f, ir) = occursin("native_$f", ir)
 
     # the accuracy of the native functions is implementation-defined. PoCL's trigonometric
