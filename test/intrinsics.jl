@@ -252,6 +252,49 @@ end
     @test call_on_device(OpenCL.mad, x, y, z) ≈ x * y + z
 end
 
+# spirv2clc doesn't implement the native_* extended instructions
+source_backend = OpenCL.resolve_program_backend(cl.device(), OpenCL.program_backend()) === :opencl
+source_backend && @test_skip "native math through spirv2clc"
+
+# native precision is implementation-defined: only check that the result is close.
+# the half-precision methods compute in single precision, so they work on every device.
+source_backend || @testset "native - $T" for T in filter(T -> T in (Float16, Float32), float_types)
+    x = T(0.5) + rand(T)
+    y = T(0.5) + rand(T)
+    rtol = T == Float16 ? 1.0e-2 : 1.0e-3
+    @testset "$f" for (f, ref) in [
+            OpenCL.native_cos => cos, OpenCL.native_sin => sin, OpenCL.native_tan => tan,
+            OpenCL.native_exp => exp, OpenCL.native_exp2 => exp2, OpenCL.native_exp10 => exp10,
+            OpenCL.native_log => log, OpenCL.native_log2 => log2, OpenCL.native_log10 => log10,
+            OpenCL.native_recip => inv, OpenCL.native_rsqrt => x -> 1 / sqrt(x),
+            OpenCL.native_sqrt => sqrt,
+        ]
+        # keep log away from its root, where a relative tolerance is meaningless
+        xi = ref in (log, log2, log10) ? x + one(T) : x
+        @test call_on_device(f, xi) ≈ ref(xi) rtol = rtol
+    end
+    @test call_on_device(OpenCL.native_divide, x, y) ≈ x / y rtol = rtol
+    @test call_on_device(OpenCL.native_powr, x, y) ≈ x^y rtol = rtol
+end
+
+# half_ allows up to 8192 ulp, ≈ 2^-10 relative error
+@testset "half_" begin
+    x = 0.5f0 + rand(Float32)
+    y = 0.5f0 + rand(Float32)
+    @testset "$f" for (f, ref) in [
+            OpenCL.half_cos => cos, OpenCL.half_sin => sin, OpenCL.half_tan => tan,
+            OpenCL.half_exp => exp, OpenCL.half_exp2 => exp2, OpenCL.half_exp10 => exp10,
+            OpenCL.half_log => log, OpenCL.half_log2 => log2, OpenCL.half_log10 => log10,
+            OpenCL.half_recip => inv, OpenCL.half_rsqrt => x -> 1 / sqrt(x),
+            OpenCL.half_sqrt => sqrt,
+        ]
+        xi = f in (OpenCL.half_log, OpenCL.half_log2, OpenCL.half_log10) ? x + 1.0f0 : x
+        @test call_on_device(f, xi) ≈ ref(xi) rtol = 2.0f-3
+    end
+    @test call_on_device(OpenCL.half_divide, x, y) ≈ x / y rtol = 2.0f-3
+    @test call_on_device(OpenCL.half_powr, x, y) ≈ x^y rtol = 2.0f-3
+end
+
 # Base compares rationals using the 128-bit products of their numerators and denominators,
 # which GPUToolbox computes in 64-bit words instead
 @testset "rational comparisons" begin

@@ -223,7 +223,38 @@ end
 @device_function rootn(x::Float64, y::Int32) = @builtin_ccall("rootn", Float64, (Float64, Int32), x, y)
 
 
-# TODO: half and native
+# native: implementation-defined precision, typically a single hardware instruction.
+#
+# OpenCL C defines these for `float` only, and drivers differ in which half-precision ones
+# they have (Intel's CPU runtime has none, PoCL lacks the trigonometric ones), so the
+# `Float16` methods compute in `Float32`. On an Intel Arc B390 that is within 7% of the
+# half-precision natives.
+
+for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :recip, :rsqrt, :sin, :sqrt, :tan)
+    nf = Symbol(:native_, f)
+    @eval begin
+        @device_function $nf(x::Float32) = @builtin_ccall($(String(nf)), Float32, (Float32,), x)
+        @device_function $nf(x::Float16) = Float16($nf(Float32(x)))
+    end
+end
+for f in (:divide, :powr)
+    nf = Symbol(:native_, f)
+    @eval begin
+        @device_function $nf(x::Float32, y::Float32) = @builtin_ccall($(String(nf)), Float32, (Float32, Float32), x, y)
+        @device_function $nf(x::Float16, y::Float16) = Float16($nf(Float32(x), Float32(y)))
+    end
+end
+
+# half_: Float32 with at least 11 bits of precision (not half arguments)
+
+for f in (:cos, :exp, :exp2, :exp10, :log, :log2, :log10, :recip, :rsqrt, :sin, :sqrt, :tan)
+    hf = Symbol(:half_, f)
+    @eval @device_function $hf(x::Float32) = @builtin_ccall($(String(hf)), Float32, (Float32,), x)
+end
+for f in (:divide, :powr)
+    hf = Symbol(:half_, f)
+    @eval @device_function $hf(x::Float32, y::Float32) = @builtin_ccall($(String(hf)), Float32, (Float32, Float32), x, y)
+end
 
 function _mulhi(a::Int64, b::Int64)
     shift = sizeof(a) * 4
