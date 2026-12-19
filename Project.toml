@@ -32,6 +32,7 @@ spirv2clc_jll = "f0274c0c-8c8a-59f1-85b7-f7d60330c5fb"
 EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
 
 [sources]
+GPUCompiler = {url = "https://github.com/JuliaGPU/GPUCompiler.jl", rev = "tb/private-allocations"}
 SPIRVIntrinsics = {path = "lib/intrinsics"}
 
 [extensions]
