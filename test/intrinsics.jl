@@ -252,6 +252,125 @@ end
     @test call_on_device(OpenCL.mad, x, y, z) ≈ x * y + z
 end
 
+# native precision is implementation-defined: only check that the result is close.
+# the half-precision methods compute in single precision, so they work on every device.
+@testset "native - $T" for T in filter(T -> T in (Float16, Float32), float_types)
+    x = T(0.5) + rand(T)
+    y = T(0.5) + rand(T)
+    rtol = T == Float16 ? 1.0e-2 : 1.0e-3
+    @testset "$f" for (f, ref) in [
+            OpenCL.native_cos => cos, OpenCL.native_sin => sin, OpenCL.native_tan => tan,
+            OpenCL.native_exp => exp, OpenCL.native_exp2 => exp2, OpenCL.native_exp10 => exp10,
+            OpenCL.native_log => log, OpenCL.native_log2 => log2, OpenCL.native_log10 => log10,
+            OpenCL.native_recip => inv, OpenCL.native_rsqrt => x -> 1 / sqrt(x),
+            OpenCL.native_sqrt => sqrt,
+        ]
+        # keep log away from its root, where a relative tolerance is meaningless
+        xi = ref in (log, log2, log10) ? x + one(T) : x
+        @test call_on_device(f, xi) ≈ ref(xi) rtol = rtol
+    end
+    @test call_on_device(OpenCL.native_divide, x, y) ≈ x / y rtol = rtol
+    @test call_on_device(OpenCL.native_powr, x, y) ≈ x^y rtol = rtol
+end
+
+function fastmath_trig_kernel(S, C, T, SC, X)
+    i = get_global_id()
+    @inbounds begin
+        x = X[i]
+        S[i] = @fastmath sin(x)
+        C[i] = @fastmath cos(x)
+        T[i] = @fastmath tan(x)
+        s, c = @fastmath sincos(x)
+        SC[i] = s - c
+    end
+    return
+end
+function fastmath_explog_kernel(E, L, X)
+    i = get_global_id()
+    @inbounds begin
+        x = X[i]
+        E[i] = @fastmath exp(x) + exp2(x) + exp10(x)
+        L[i] = @fastmath log(x) + log2(x) + log10(x)
+    end
+    return
+end
+fastmath_div_kernel(a, b) = (@inbounds a[1] = @fastmath inv(b[1]) + b[1] / b[2] + b[1]^b[2]; return)
+
+@testset "@fastmath - $FT" for FT in float_types
+    # single and half precision use the native functions
+    native = FT != Float64
+    uses(f, ir) = occursin("native_$f", ir)
+
+    # the accuracy of the native functions is implementation-defined. PoCL's trigonometric
+    # ones are within a few ulp, but only for arguments up to about 10^4 in magnitude
+    pocl = occursin("pocl", lowercase(cl.platform().vendor))
+    specials = FT[0, -0.0, floatmin(FT)]
+    xs = pocl ? FT[specials; 1.0e-3; 1.0e3; range(-100, 100; length = 1000)] :
+                FT[specials; 1.0e-3; range(-π, π; length = 1000)]
+    X = CLArray(xs)
+    S, C, T, SC = (similar(X) for _ in 1:4)
+    ir = sprint() do io
+        @device_code_llvm io=io debuginfo=:none dump_module=true @opencl global_size=length(X) fastmath_trig_kernel(S, C, T, SC, X)
+    end
+
+    # on PoCL, within a few ulp of the exact results, or (near zeros) a few ulp of one
+    within(Y, f) = all(zip(Array(Y), xs)) do (y, x)
+        ref = f(big(x))
+        err = abs(y - ref)
+        pocl ? (err <= 4 * eps(FT(ref)) || err <= 4 * eps(FT)) : err <= max(1, abs(ref)) / 2^10
+    end
+    @test within(S, sin)
+    @test within(C, cos)
+    @test within(T, tan)
+    @test within(SC, x -> sin(x) - cos(x))
+    pocl && @test isequal(Array(S)[1:3], specials)
+
+    @test uses("sin", ir) == native
+    @test uses("cos", ir) == native
+    @test uses("tan", ir) == native
+    @test occursin("_Z6sincos", ir) == !native
+
+    xs = FT[0.25; 0.5; range(1, 4; length = 100)]
+    X = CLArray(xs)
+    E, L = similar(X), similar(X)
+    ir = sprint() do io
+        @device_code_llvm io=io debuginfo=:none dump_module=true @opencl global_size=length(X) fastmath_explog_kernel(E, L, X)
+    end
+    rtol = FT == Float16 ? 1.0e-2 : 1.0e-3
+    @test Array(E) ≈ exp.(xs) .+ exp2.(xs) .+ exp10.(xs) rtol = rtol
+    @test Array(L) ≈ log.(xs) .+ log2.(xs) .+ log10.(xs) rtol = rtol atol = rtol
+    @testset "$f" for f in ("exp", "exp2", "exp10", "log", "log2", "log10")
+        @test occursin(Regex("native_$f[^0-9]"), ir) == native
+    end
+
+    # division, inversion and powers don't use the native functions
+    a = CLArray(zeros(FT, 1))
+    b = CLArray(FT[0.5, 3])
+    ir = sprint() do io
+        @device_code_llvm io=io debuginfo=:none dump_module=true @opencl fastmath_div_kernel(a, b)
+    end
+    @test !occursin("native_", ir)
+    @test Array(a)[1] ≈ inv(FT(0.5)) + FT(0.5) / FT(3) + FT(0.5)^FT(3) rtol = rtol
+end
+
+# half_ allows up to 8192 ulp, ≈ 2^-10 relative error
+@testset "half_" begin
+    x = 0.5f0 + rand(Float32)
+    y = 0.5f0 + rand(Float32)
+    @testset "$f" for (f, ref) in [
+            OpenCL.half_cos => cos, OpenCL.half_sin => sin, OpenCL.half_tan => tan,
+            OpenCL.half_exp => exp, OpenCL.half_exp2 => exp2, OpenCL.half_exp10 => exp10,
+            OpenCL.half_log => log, OpenCL.half_log2 => log2, OpenCL.half_log10 => log10,
+            OpenCL.half_recip => inv, OpenCL.half_rsqrt => x -> 1 / sqrt(x),
+            OpenCL.half_sqrt => sqrt,
+        ]
+        xi = f in (OpenCL.half_log, OpenCL.half_log2, OpenCL.half_log10) ? x + 1.0f0 : x
+        @test call_on_device(f, xi) ≈ ref(xi) rtol = 2.0f-3
+    end
+    @test call_on_device(OpenCL.half_divide, x, y) ≈ x / y rtol = 2.0f-3
+    @test call_on_device(OpenCL.half_powr, x, y) ≈ x^y rtol = 2.0f-3
+end
+
 # Base compares rationals using the 128-bit products of their numerators and denominators,
 # which GPUToolbox computes in 64-bit words instead
 @testset "rational comparisons" begin

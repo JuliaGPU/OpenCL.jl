@@ -57,12 +57,13 @@ GPUCompiler.uses_exception_sites(::CompilerJob{<:Any,OpenCLCompilerParams}) = tr
 # comparisons) that Base computes with them out of Int128. Some of Base's exceptions format
 # their message with `string`, which doesn't compile, so throw those with a constant message.
 function GPUCompiler.method_tables(job::OpenCLCompilerJob)
+    tables = (method_table, SPIRVIntrinsics.method_table,
+              SPIRVIntrinsics.fastmath_trig_overrides, SPIRVIntrinsics.fastmath_explog_overrides)
     if job.config.target.supports_fp64
-        (method_table, SPIRVIntrinsics.method_table, GPUToolbox.Overlays.int128_overrides,
-         GPUToolbox.Overlays.throw_overrides)
+        (tables..., GPUToolbox.Overlays.int128_overrides, GPUToolbox.Overlays.throw_overrides)
     else
         # keep single-precision math that Base computes in Float64 out of double precision
-        (method_table, SPIRVIntrinsics.method_table, GPUToolbox.Overlays.float64_overrides,
+        (tables..., GPUToolbox.Overlays.float64_overrides,
          GPUToolbox.Overlays.int128_overrides, GPUToolbox.Overlays.throw_overrides)
     end
 end
