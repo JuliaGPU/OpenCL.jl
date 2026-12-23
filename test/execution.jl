@@ -1,6 +1,7 @@
 using SPIRV_LLVM_Translator_jll
 using IOCapture
 using KernelAbstractions
+using StaticArrays: MVector
 
 struct CapturedArray{A}
     array::A
@@ -668,4 +669,72 @@ end
     @test Array(y)[] == 2
     @opencl kernel(y, a, 4)
     @test_throws OpenCL.KernelException cl.finish(cl.queue())
+end
+
+struct ScratchArrays
+    a::MVector{4,Float32}
+    b::MVector{4,Float32}
+    c::MVector{4,Float32}
+end
+@noinline scratch_sum(s::ScratchArrays, i::Int) = @inbounds s.a[i] + s.b[i] + s.c[i]
+@noinline scratch_array(x::Float32) = MVector{4,Float32}(x, x + 1f0, x + 2f0, x + 3f0)
+@noinline scratch_first(v::MVector{4,Float32}) = @inbounds v[1]
+
+@testset "objects in thread memory" begin
+    n = 256
+    src = CLArray(Float32.(1:n))
+    dst = OpenCL.zeros(Float32, n)
+
+    # objects that survive optimization used to need a device `malloc`, which OpenCL lacks
+    function aggregate!(dst, src)
+        i = get_global_id()
+        x = @inbounds src[i]
+        s = ScratchArrays(scratch_array(x), scratch_array(2x), scratch_array(3x))
+        @inbounds dst[i] = scratch_sum(s, (i - 1) % 4 + 1)
+        return
+    end
+    @opencl global_size=n aggregate!(dst, src)
+    @test Array(dst) == Float32[6i + 3((i - 1) % 4) for i in 1:n]
+
+    # returned from a function, both live at once, and selected at run time
+    function select!(dst, src)
+        i = get_global_id()
+        x = @inbounds src[i]
+        a = scratch_array(x)
+        b = scratch_array(1000x)
+        t = (a, b)
+        @inbounds t[i % 2 + 1][1] = 0f0
+        @inbounds dst[i] = a[1] + b[1]
+        return
+    end
+    @opencl global_size=n select!(dst, src)
+    @test Array(dst) == Float32[isodd(i) ? i : 1000i for i in 1:n]
+
+    # a fresh object per loop iteration reuses its storage
+    function loop!(dst, src)
+        i = get_global_id()
+        x = @inbounds src[i]
+        acc = 0f0
+        for k in 1:100
+            acc += scratch_first(scratch_array(x + k))
+        end
+        @inbounds dst[i] = acc
+        return
+    end
+    @opencl global_size=n loop!(dst, src)
+    @test Array(dst) == Float32[sum(i + k for k in 1:100) for i in 1:n]
+
+    # the previous iteration's object is still live when the next one is allocated
+    function carried!(dst, src)
+        i = get_global_id()
+        v = scratch_array(@inbounds src[i])
+        for k in 1:i
+            w = scratch_array(Float32(k))
+            @inbounds w[1] += v[1]
+            v = w
+        end
+        @inbounds dst[i] = v[1]
+        return
+    end
+    @test_throws "may outlive the loop iteration" @opencl launch=false carried!(dst, src)
 end
