@@ -6,6 +6,9 @@ using GPUArrays: GPUSparseMatrixCSC, GPUSparseMatrixCSR
 using LinearAlgebra
 using StaticArrays
 
+# conversions to dense arrays run a kernel, which can only use a `cl.Buffer` by its address
+const dense_buffers = cl.bda_supported(cl.device())
+
 @testset "adapt" begin
     A = sprand(Float32, 10, 8, 0.3)
     dA = adapt(CLArray, A)
@@ -37,12 +40,16 @@ end
         @test CLArray(dA) isa CLMatrix{Float32}
         @test Array(CLArray(dA)) == Matrix(A)
         @test CLArray{ComplexF32}(dA) isa CLMatrix{ComplexF32}
-        @test CLArray{Float32,2,cl.Buffer}(dA) isa CLMatrix{Float32,cl.Buffer}
+        if dense_buffers
+            @test CLArray{Float32,2,cl.Buffer}(dA) isa CLMatrix{Float32,cl.Buffer}
+        end
     end
     # like for dense arrays, the type of memory is kept unless it is specified
-    dA = adapt(CLArray{<:Any,<:Any,cl.Buffer}, A)
-    @test CLArray(dA) isa CLMatrix{Float32,cl.Buffer}
-    @test CLArray(transpose(dA)) isa CLMatrix{Float32,cl.Buffer}
+    if dense_buffers
+        dA = adapt(CLArray{<:Any,<:Any,cl.Buffer}, A)
+        @test CLArray(dA) isa CLMatrix{Float32,cl.Buffer}
+        @test CLArray(transpose(dA)) isa CLMatrix{Float32,cl.Buffer}
+    end
 
     x = sprand(Float32, 20, 0.3)
     @test CLSparseVector(x) isa CLSparseVector{Float32,Int64}
@@ -97,9 +104,11 @@ end
             @test dB isa CLMatrix{ComplexF32}
             @test Array(dB) == Array(f(A))
         end
-        dA = CLArray{ComplexF32,2,cl.Buffer}(S(A)')
-        @test dA isa CLMatrix{ComplexF32,cl.Buffer}
-        @test Array(dA) == Array(A')
+        if dense_buffers
+            dA = CLArray{ComplexF32,2,cl.Buffer}(S(A)')
+            @test dA isa CLMatrix{ComplexF32,cl.Buffer}
+            @test Array(dA) == Array(A')
+        end
     end
 end
 
@@ -173,5 +182,7 @@ end
 
     @test which(CLArray{Float32,2}, Tuple{typeof(A)}).module === OpenCL
     @test Array(CLArray(A)) == H
-    @test CLArray{Float32,2,cl.Buffer}(A) isa CLMatrix{Float32,cl.Buffer}
+    if dense_buffers
+        @test CLArray{Float32,2,cl.Buffer}(A) isa CLMatrix{Float32,cl.Buffer}
+    end
 end
