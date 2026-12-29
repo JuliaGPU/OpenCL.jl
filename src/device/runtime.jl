@@ -68,10 +68,6 @@ function exception_site(site::Int32)
     return
 end
 
-report_oom(sz) = return
-
-malloc(sz) = C_NULL
-
 ## kernel state
 
 struct KernelState
