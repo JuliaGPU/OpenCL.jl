@@ -54,6 +54,7 @@ include("compiler/precompile.jl")
 # integrations and specialized functionality
 include("util.jl")
 include("broadcast.jl")
+include("sparse.jl")
 include("gpuarrays.jl")
 include("random.jl")
 
