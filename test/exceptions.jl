@@ -7,13 +7,12 @@ using KernelAbstractions
     a = OpenCL.zeros(Float32, 1)
     sites(dl) = (@opencl launch=false debug_level=dl kernel(a)).exception_sites
     @test isempty(sites(0))
-    site = only(sites(1))
-    @test site.name == "BoundsError"
-    @test site.reason == "Out-of-bounds array access"
-    @test isempty(site.frames)
-    site = only(sites(2))
-    @test site.name == "BoundsError"
-    @test any(frame -> occursin("kernel", frame.func), site.frames)
+    for dl in (1, 2)
+        site = only(sites(dl))
+        @test site.name == "BoundsError"
+        @test site.reason == "Out-of-bounds array access"
+        @test any(frame -> occursin("kernel", frame.func), site.frames)
+    end
 end
 
 @testset "device-side exceptions" begin
@@ -132,19 +131,19 @@ end
     @test isempty(exc0.reason)
     @test exc0.work_item == (1, 1, 1)
     @test isempty(exc0.backtrace)
-    @test occursin("debug_level=2", sprint(showerror, exc0))
+    @test occursin("debug_level=1", sprint(showerror, exc0))
 
-    # -g1: the faulting type and reason
+    # -g1: the faulting type and reason, and the device stack trace
     exc1 = throw_at(1, bounds_oob, OpenCL.zeros(Float32, 1))
     @test exc1.name == "BoundsError"
     @test exc1.reason == "Out-of-bounds array access"
     @test exc1.work_item == (1, 1, 1)
     @test exc1.work_group == (1, 1, 1)
-    @test isempty(exc1.backtrace)
+    @test any(frame -> occursin("bounds_oob", frame[1]), exc1.backtrace)
     msg = sprint(showerror, exc1)
     @test occursin("A BoundsError was thrown by work-item 1×1×1 in work-group 1×1×1", msg)
     @test occursin("Out-of-bounds array access", msg)
-    @test occursin("debug_level=2", msg)
+    @test occursin("Stacktrace:", msg)
 
     # a non-quirk throw has the compiler-deduced type name (here `jl_throw`'s generic
     # "exception")
@@ -154,7 +153,20 @@ end
     excn2 = throw_at(2, nonquirk, OpenCL.zeros(Int32, 1), CLArray(Int32[0]))
     @test excn2.name == "exception"
 
-    # -g2: adds the faulting position and the device stack trace
+    # -g2: also which place it was, when there are several
+    function bounds_oob2(a, i)
+        a[i] = 1f0
+        a[i + 1] = 2f0
+        return
+    end
+    exc1 = throw_at(1, bounds_oob2, OpenCL.zeros(Float32, 1), 1)
+    @test last(exc1.backtrace)[1] == "multiple call sites"
+    @test all(caller -> occursin("bounds_oob2", last(caller).func), exc1.site.callers)
+    @test occursin("debug_level=2", sprint(showerror, exc1))
+    exc2 = throw_at(2, bounds_oob2, OpenCL.zeros(Float32, 1), 1)
+    @test occursin("bounds_oob2", last(exc2.backtrace)[1])
+    @test isempty(exc2.site.callers)
+
     exc2 = throw_at(2, bounds_oob, OpenCL.zeros(Float32, 1))
     @test exc2.name == "BoundsError"
     @test exc2.work_item == (1, 1, 1)

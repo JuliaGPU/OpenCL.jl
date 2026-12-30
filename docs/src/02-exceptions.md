@@ -12,7 +12,11 @@ julia> @opencl (a -> (a[2] = 1f0; return))(a)
 
 julia> OpenCL.synchronize()
 ERROR: KernelException: A BoundsError was thrown by work-item 1×1×1 in work-group 1×1×1 on device cpu-...: Out-of-bounds array access
-For more details, run Julia with `-g2`, or launch the kernel with `@opencl debug_level=2`
+Stacktrace:
+ [1] throw_boundserror at OpenCL/src/device/quirks.jl:57
+ [2] arrayset at OpenCL/src/device/array.jl:137
+ [3] setindex! at OpenCL/src/device/array.jl:214
+ [4] #2 at ./REPL[2]:1
 ```
 
 The mailbox is reset before the host exception is thrown, so subsequent kernels can run
@@ -28,11 +32,13 @@ Kernels default to Julia's `-g` setting. Use `@opencl debug_level=N`, or the sam
   1-based).
 - `1` (the default): also the type and reason of the exception. These are precise for
   common runtime errors, including bounds errors, domain errors, overflow, and inexact
-  conversions; other exceptions are reported by a generic name.
-- `2`: also a device-side backtrace.
+  conversions; other exceptions are reported by a generic name. Also a device-side backtrace;
+  if the kernel can throw the same exception in several places, it lists up to four of them.
+- `2`: also which of those places it was. The kernel then records a different id for each,
+  which can make it slower.
 
 ```julia
-@opencl debug_level=2 (a -> (a[2] = 1f0; return))(a)
+@opencl (a -> (a[2] = 1f0; return))(a)
 try
     OpenCL.synchronize()
 catch exc
@@ -44,7 +50,7 @@ end
 Backtrace entries are `(function, file, line)` tuples. Fields unavailable at the selected
 level contain empty strings or empty vectors. The kernel only records which of its throw
 sites threw: the compiler keeps a table of these sites with the kernel, with their name,
-reason and backtrace, which the host looks up, so a higher level doesn't add code to kernels.
+reason and backtrace, which the host looks up.
 
 ## Synchronization and memory
 
