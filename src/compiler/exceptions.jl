@@ -13,9 +13,13 @@ work-group (both 1-based). How much is known about the exception depends on the 
 the kernel was compiled with (the session's `-g` level, or `@opencl debug_level=`):
 
 - `0`: only that an exception was thrown, and by which work-item;
-- `1`: additionally its type `name` and `reason`;
-- `2`: additionally a device-side `backtrace` as `(function, file, line)` tuples.
+- `1`: additionally its type `name` and `reason`, and a device-side `backtrace` as
+  `(function, file, line)` tuples. If the kernel can throw the same exception in several
+  places, the backtrace ends with `multiple call sites`, and showing the exception lists up
+  to four of them;
+- `2`: additionally which of those places it was, which can make kernels slower.
 
+`site` has the same details as reported by GPUCompiler, or is `nothing` if not known.
 `dev` identifies the device whose mailbox reported the exception.
 Fields that were not recorded are empty strings, empty vectors, or all-zero tuples.
 """
@@ -26,15 +30,17 @@ struct KernelException <: Exception
     work_item::NTuple{3, Int}
     work_group::NTuple{3, Int}
     backtrace::Vector{Tuple{String, String, Int}}   # (function, file, line) per frame
+    site::Union{Nothing, GPUCompiler.ExceptionSite}
 end
 
 function KernelException(dev::cl.Device, site::Union{Nothing, GPUCompiler.ExceptionSite},
                          work_item::NTuple{3, Int}, work_group::NTuple{3, Int})
     site === nothing && return KernelException(dev, "", "", work_item, work_group,
-                                               Tuple{String, String, Int}[])
+                                               Tuple{String, String, Int}[], nothing)
     backtrace = Tuple{String, String, Int}[(frame.func, frame.file, frame.line)
                                            for frame in site.frames]
-    return KernelException(dev, site.name, site.reason, work_item, work_group, backtrace)
+    return KernelException(dev, site.name, site.reason, work_item, work_group, backtrace,
+                           site)
 end
 
 # Positions are 1-based, so zero coordinates indicate that no position was recorded.
@@ -49,15 +55,15 @@ function Base.showerror(io::IO, err::KernelException)
     end
     print(io, " on device ", err.dev.name)
     isempty(err.reason) || print(io, ": ", err.reason)
-    if isempty(err.backtrace)
-        print(io, "\nFor more details, run Julia with `-g2`, or launch the kernel with `@opencl debug_level=2`")
-    else
-        print(io, "\nStacktrace:")
-        for (i, (func, file, line)) in enumerate(err.backtrace)
-            print(io, "\n [", i, "] ", func)
-            isempty(file) || print(io, " at ", file, ":", line)
-        end
+    if err.site === nothing
+        print(io, "\nFor more details, run Julia with `-g1`, or launch the kernel with `@opencl debug_level=1`")
+        return
     end
+    GPUCompiler.show_backtrace(io, err.site)
+    # throw sites only have an id of their own at level 2
+    isempty(err.site.callers) ||
+        print(io, "\nTo tell these apart, run Julia with `-g2`, or launch the kernel with `@opencl debug_level=2`")
+    return
 end
 
 
